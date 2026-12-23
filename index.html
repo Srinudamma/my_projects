@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kanban</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f4f1ea;
+      --ink: #1c1915;
+      --muted: #6b645c;
+      --card: #fffdf8;
+      --line: #e4ddd2;
+      --accent: #0f6e6e;
+      --danger: #9c3418;
+      --shadow: 0 1px 2px rgba(28, 25, 21, 0.06);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font: 16px/1.4 "Segoe UI", sans-serif;
+      color: var(--ink);
+      background: var(--bg);
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px 24px;
+      align-items: center;
+      justify-content: space-between;
+      padding: 20px 24px 8px;
+    }
+    h1 { margin: 0; font-size: 1.4rem; font-weight: 650; }
+    form { display: flex; flex-wrap: wrap; gap: 8px; }
+    input, select, button {
+      font: inherit;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: white;
+      color: var(--ink);
+    }
+    input { min-width: 220px; padding: 8px 10px; }
+    select, button { padding: 8px 12px; }
+    button { cursor: pointer; }
+    button.primary { background: var(--accent); color: white; border-color: var(--accent); }
+    button.danger { color: var(--danger); }
+    button:disabled { opacity: 0.4; cursor: default; }
+    #message {
+      min-height: 1.2em;
+      margin: 0 24px 8px;
+      color: var(--danger);
+    }
+    .board {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+      padding: 8px 24px 24px;
+    }
+    .column {
+      background: rgba(255, 255, 255, 0.45);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      min-height: 320px;
+      padding: 12px;
+    }
+    .column.over { outline: 2px solid var(--accent); }
+    .column h2 {
+      margin: 0 0 12px;
+      font-size: 0.95rem;
+      color: var(--muted);
+      font-weight: 650;
+    }
+    .cards { display: flex; flex-direction: column; gap: 8px; min-height: 80px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      box-shadow: var(--shadow);
+      padding: 10px 12px;
+      cursor: grab;
+    }
+    .card p { margin: 0 0 10px; white-space: pre-wrap; word-break: break-word; }
+    .actions { display: flex; gap: 6px; }
+    .actions button { padding: 4px 8px; font-size: 0.85rem; }
+    @media (max-width: 800px) {
+      .board { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Kanban</h1>
+    <form id="add-form">
+      <input id="title" name="title" type="text" maxlength="500" placeholder="New task" required>
+      <select id="status" name="status">
+        <option value="todo">To Do</option>
+        <option value="in_progress">In Progress</option>
+        <option value="done">Done</option>
+      </select>
+      <button class="primary" type="submit">Add</button>
+    </form>
+  </header>
+  <p id="message" role="status"></p>
+  <main class="board">
+    <section class="column" data-status="todo">
+      <h2>To Do</h2>
+      <div class="cards" id="col-todo"></div>
+    </section>
+    <section class="column" data-status="in_progress">
+      <h2>In Progress</h2>
+      <div class="cards" id="col-in_progress"></div>
+    </section>
+    <section class="column" data-status="done">
+      <h2>Done</h2>
+      <div class="cards" id="col-done"></div>
+    </section>
+  </main>
+  <script>
+    const STATUSES = ["todo", "in_progress", "done"];
+    const message = document.getElementById("message");
+
+    function setMessage(text) {
+      message.textContent = text || "";
+    }
+
+    async function api(path, options) {
+      const response = await fetch(path, options);
+      if (response.status === 204) return null;
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.error || "Request failed");
+      }
+      return data;
+    }
+
+    function card(task) {
+      const index = STATUSES.indexOf(task.status);
+      const article = document.createElement("article");
+      article.className = "card";
+      article.draggable = true;
+      article.dataset.id = task.id;
+
+      const title = document.createElement("p");
+      title.textContent = task.title;
+      article.appendChild(title);
+
+      const actions = document.createElement("div");
+      actions.className = "actions";
+
+      const left = document.createElement("button");
+      left.type = "button";
+      left.textContent = "Left";
+      left.disabled = index <= 0;
+      left.addEventListener("click", () => move(task.id, STATUSES[index - 1]));
+
+      const right = document.createElement("button");
+      right.type = "button";
+      right.textContent = "Right";
+      right.disabled = index < 0 || index >= STATUSES.length - 1;
+      right.addEventListener("click", () => move(task.id, STATUSES[index + 1]));
+
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "danger";
+      remove.textContent = "Delete";
+      remove.addEventListener("click", () => removeTask(task.id));
+
+      actions.append(left, right, remove);
+      article.appendChild(actions);
+
+      article.addEventListener("dragstart", (event) => {
+        event.dataTransfer.setData("text/plain", task.id);
+        event.dataTransfer.effectAllowed = "move";
+      });
+      return article;
+    }
+
+    async function load() {
+      setMessage("");
+      const tasks = await api("/api/tasks");
+      for (const status of STATUSES) {
+        const column = document.getElementById("col-" + status);
+        column.replaceChildren();
+        for (const task of tasks) {
+          if (task.status === status) column.appendChild(card(task));
+        }
+      }
+    }
+
+    async function move(id, status) {
+      if (!status) return;
+      try {
+        await api("/api/tasks/" + encodeURIComponent(id), {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status })
+        });
+        await load();
+      } catch (error) {
+        setMessage(error.message);
+      }
+    }
+
+    async function removeTask(id) {
+      try {
+        await api("/api/tasks/" + encodeURIComponent(id), { method: "DELETE" });
+        await load();
+      } catch (error) {
+        setMessage(error.message);
+      }
+    }
+
+    document.getElementById("add-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const title = document.getElementById("title").value;
+      const status = document.getElementById("status").value;
+      try {
+        await api("/api/tasks", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title, status })
+        });
+        document.getElementById("title").value = "";
+        await load();
+      } catch (error) {
+        setMessage(error.message);
+      }
+    });
+
+    for (const column of document.querySelectorAll(".column")) {
+      column.addEventListener("dragover", (event) => {
+        event.preventDefault();
+        column.classList.add("over");
+      });
+      column.addEventListener("dragleave", () => column.classList.remove("over"));
+      column.addEventListener("drop", async (event) => {
+        event.preventDefault();
+        column.classList.remove("over");
+        const id = event.dataTransfer.getData("text/plain");
+        if (id) await move(id, column.dataset.status);
+      });
+    }
+
+    load().catch((error) => setMessage(error.message));
+  </script>
+</body>
+</html>
